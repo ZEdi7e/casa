@@ -1,0 +1,97 @@
+-- ============================================
+-- СОЗДАНИЕ БАЗЫ ДАННЫХ ДЛЯ СКЛАДСКОЙ СИСТЕМЫ
+-- ============================================
+
+CREATE DATABASE IF NOT EXISTS warehouse_db
+CHARACTER SET utf8mb4
+COLLATE utf8mb4_unicode_ci;
+
+USE warehouse_db;
+
+-- ТАБЛИЦА СТЕЛЛАЖЕЙ
+CREATE TABLE IF NOT EXISTS racks (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    name VARCHAR(50) NOT NULL UNIQUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ТАБЛИЦА ТОВАРОВ
+CREATE TABLE IF NOT EXISTS products (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    barcode VARCHAR(50) NOT NULL UNIQUE,
+    name VARCHAR(255) NOT NULL,
+    rack_id INT,
+    quantity INT NOT NULL DEFAULT 0,
+    price DECIMAL(10, 2) DEFAULT NULL,
+    purchase_price DECIMAL(10, 2) DEFAULT NULL,
+    added_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (rack_id) REFERENCES racks(id) ON DELETE SET NULL,
+    INDEX idx_barcode (barcode),
+    INDEX idx_name (name),
+    INDEX idx_rack (rack_id)
+);
+
+-- ТАБЛИЦА ЧЕКОВ
+CREATE TABLE IF NOT EXISTS receipts (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    receipt_number VARCHAR(50) NOT NULL UNIQUE,
+    sale_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+    subtotal DECIMAL(10, 2) NOT NULL,
+    discount_amount DECIMAL(10, 2) DEFAULT 0,
+    discount_type ENUM('percent', 'fixed') DEFAULT 'percent',
+    discount_percent DECIMAL(5, 2) DEFAULT NULL,
+    total DECIMAL(10, 2) NOT NULL,
+    profit DECIMAL(10, 2) DEFAULT 0
+);
+
+-- ТАБЛИЦА ТОВАРОВ В ЧЕКЕ
+CREATE TABLE IF NOT EXISTS receipt_items (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    receipt_id INT NOT NULL,
+    product_id INT NOT NULL,
+    product_name VARCHAR(255) NOT NULL,
+    product_barcode VARCHAR(50) NOT NULL,
+    quantity INT NOT NULL,
+    price_at_sale DECIMAL(10, 2) NOT NULL,
+    purchase_price_at_sale DECIMAL(10, 2) DEFAULT NULL,
+    total DECIMAL(10, 2) NOT NULL,
+    FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE,
+    INDEX idx_receipt (receipt_id),
+    INDEX idx_product (product_id)
+);
+
+-- ВСТАВКА НАЧАЛЬНЫХ СТЕЛЛАЖЕЙ
+INSERT INTO racks (name) VALUES 
+('A-1'), ('A-2'), ('B-1'), ('B-2')
+ON DUPLICATE KEY UPDATE name = VALUES(name);
+
+-- ВСТАВКА ТЕСТОВЫХ ТОВАРОВ
+INSERT INTO products (barcode, name, rack_id, quantity, price, purchase_price) VALUES
+('460000000001', 'Молоток', (SELECT id FROM racks WHERE name = 'A-1'), 10, 500.00, 300.00),
+('460000000002', 'Отвертка', (SELECT id FROM racks WHERE name = 'A-1'), 15, 250.00, 150.00),
+('460000000003', 'Дрель', (SELECT id FROM racks WHERE name = 'B-1'), 5, 3500.00, 2500.00),
+('460000000004', 'Пассатижи', (SELECT id FROM racks WHERE name = 'A-2'), 8, 400.00, 250.00);
+
+-- ПРОЦЕДУРА ДЛЯ АВТОМАТИЧЕСКОГО ОБНОВЛЕНИЯ ПРИБЫЛИ В ЧЕКЕ
+DELIMITER //
+CREATE TRIGGER calculate_receipt_profit
+AFTER INSERT ON receipt_items
+FOR EACH ROW
+BEGIN
+    DECLARE total_profit DECIMAL(10,2);
+    
+    SELECT SUM((price_at_sale - COALESCE(purchase_price_at_sale, 0)) * quantity) 
+    INTO total_profit
+    FROM receipt_items
+    WHERE receipt_id = NEW.receipt_id;
+    
+    UPDATE receipts 
+    SET profit = total_profit - discount_amount
+    WHERE id = NEW.receipt_id;
+END//
+DELIMITER ;
+
+-- ИНДЕКСЫ ДЛЯ БЫСТРОГО ПОИСКА
+CREATE INDEX idx_receipts_date ON receipts(sale_date);
+CREATE INDEX idx_products_quantity ON products(quantity);
